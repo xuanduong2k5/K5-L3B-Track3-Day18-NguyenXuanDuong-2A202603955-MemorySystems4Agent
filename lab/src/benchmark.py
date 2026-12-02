@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import json
+import tempfile
 from dataclasses import dataclass
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
+import unicodedata
 
 from agent_advanced import AdvancedAgent
 from agent_baseline import BaselineAgent
@@ -21,21 +25,31 @@ class BenchmarkRow:
 
 
 def load_conversations(path: Path) -> list[dict[str, Any]]:
-    """TODO CP4: read JSON conversations from disk."""
-
-    raise NotImplementedError
+    """Load a benchmark dataset and reject malformed top-level data."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
+        raise ValueError(f"Expected a JSON array of conversations in {path}")
+    return data
 
 
 def recall_points(answer: str, expected: list[str]) -> float:
-    """TODO CP4: return 0 / 0.5 / 1 depending on how many expected facts appear."""
-
-    raise NotImplementedError
+    """Score normalized expected substrings: all, partial, or no facts recalled."""
+    if not expected:
+        return 0.0
+    normalized_answer = unicodedata.normalize("NFC", answer or "").casefold()
+    found = sum(
+        1
+        for item in expected
+        if unicodedata.normalize("NFC", item).casefold() in normalized_answer
+    )
+    if found == len(expected):
+        return 1.0
+    return 0.5 if found else 0.0
 
 
 def heuristic_quality(answer: str, expected: list[str]) -> float:
-    """TODO CP4: add a lightweight quality score for offline mode."""
-
-    raise NotImplementedError
+    """Offline proxy: 4 points for recall quality and 1 for a non-empty answer."""
+    return 4.0 * recall_points(answer, expected) + (1.0 if answer.strip() else 0.0)
 
 
 def run_agent_benchmark(agent_name: str, agent, conversations: list[dict[str, Any]], config) -> BenchmarkRow:
@@ -50,13 +64,90 @@ def run_agent_benchmark(agent_name: str, agent, conversations: list[dict[str, An
     6. Record memory file growth and compaction count.
     """
 
-    raise NotImplementedError
+    user_ids = list(dict.fromkeys(str(item["user_id"]) for item in conversations))
+    initial_memory = {user_id: agent.memory_file_size(user_id) for user_id in user_ids}
+    recall_scores: list[float] = []
+    quality_scores: list[float] = []
+    touched_threads: set[str] = set()
+    agent_tokens = 0
+    prompt_tokens = 0
+
+    def run_turn(user_id: str, thread_id: str, text: str) -> str:
+        nonlocal agent_tokens, prompt_tokens
+        previous_tokens = agent.token_usage(thread_id)
+        previous_prompt = agent.prompt_token_usage(thread_id)
+        result = agent.reply(user_id, thread_id, text)
+        if not isinstance(result, dict) or not isinstance(result.get("response"), str):
+            raise TypeError("Agent reply must return a dict containing a string 'response'.")
+        agent_tokens += agent.token_usage(thread_id) - previous_tokens
+        prompt_tokens += agent.prompt_token_usage(thread_id) - previous_prompt
+        touched_threads.add(thread_id)
+        return result["response"]
+
+    for conversation in conversations:
+        user_id = str(conversation["user_id"])
+        conversation_id = str(conversation["id"])
+        training_thread = f"{conversation_id}:training"
+        for turn in conversation.get("turns", []):
+            run_turn(user_id, training_thread, str(turn))
+        for index, recall in enumerate(conversation.get("recall_questions", [])):
+            thread_id = f"{conversation_id}:recall:{index}"
+            answer = run_turn(user_id, thread_id, str(recall["question"]))
+            expected = [str(item) for item in recall.get("expected_contains", [])]
+            recall_scores.append(recall_points(answer, expected))
+            quality_scores.append(heuristic_quality(answer, expected))
+
+    denominator = len(recall_scores)
+    recall_score = sum(recall_scores) / denominator if denominator else 0.0
+    response_quality = sum(quality_scores) / denominator if denominator else 0.0
+    memory_growth = sum(
+        max(0, agent.memory_file_size(user_id) - initial_memory[user_id])
+        for user_id in user_ids
+    )
+    compactions = sum(agent.compaction_count(thread_id) for thread_id in touched_threads)
+    return BenchmarkRow(
+        agent_name=agent_name,
+        agent_tokens_only=agent_tokens,
+        prompt_tokens_processed=prompt_tokens,
+        recall_score=recall_score,
+        response_quality=response_quality,
+        memory_growth_bytes=memory_growth,
+        compactions=compactions,
+    )
 
 
 def format_rows(rows: list[BenchmarkRow]) -> str:
-    """TODO CP4: print a markdown table or tabulated output."""
-
-    raise NotImplementedError
+    """Format benchmark rows as a Markdown table."""
+    headers = (
+        "Agent",
+        "Agent tokens only",
+        "Prompt tokens processed",
+        "Cross-session recall",
+        "Response quality",
+        "Memory growth (bytes)",
+        "Compactions",
+    )
+    lines = [
+        "| " + " | ".join(headers) + " |",
+        "| " + " | ".join("---" for _ in headers) + " |",
+    ]
+    for row in rows:
+        lines.append(
+            "| "
+            + " | ".join(
+                (
+                    row.agent_name,
+                    str(row.agent_tokens_only),
+                    str(row.prompt_tokens_processed),
+                    f"{row.recall_score:.3f}",
+                    f"{row.response_quality:.2f}",
+                    str(row.memory_growth_bytes),
+                    str(row.compactions),
+                )
+            )
+            + " |"
+        )
+    return "\n".join(lines)
 
 
 def main() -> None:
@@ -81,13 +172,31 @@ def main() -> None:
 
     config = load_config(Path(__file__).resolve().parents[2])
 
-    # TODO CP4:
-    # - load both datasets from root/lab/raw-data
-    # - use tempfile.TemporaryDirectory and dataclasses.replace for isolated suite state
-    # - initialize baseline and advanced agents with force_offline=True
-    # - run benchmarks
-    # - print comparison tables
-    raise NotImplementedError
+    suites = (
+        ("Standard benchmark", config.data_dir / "conversations.json"),
+        ("Long-context stress benchmark", config.data_dir / "advanced_long_context.json"),
+    )
+    for title, dataset_path in suites:
+        conversations = load_conversations(dataset_path)
+        with tempfile.TemporaryDirectory(prefix="memory-lab-") as temp_dir:
+            suite_config = replace(config, state_dir=Path(temp_dir))
+            rows = [
+                run_agent_benchmark(
+                    "Baseline",
+                    BaselineAgent(suite_config, force_offline=True),
+                    conversations,
+                    suite_config,
+                ),
+                run_agent_benchmark(
+                    "Advanced",
+                    AdvancedAgent(suite_config, force_offline=True),
+                    conversations,
+                    suite_config,
+                ),
+            ]
+        print(f"## {title}\n")
+        print(format_rows(rows))
+        print()
 
 
 if __name__ == "__main__":

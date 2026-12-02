@@ -46,15 +46,13 @@ class BaselineAgent:
         - có thể thêm key khác, ví dụ `"prompt_tokens"`, `"mode"`
         """
 
-        raise NotImplementedError
+        return self._reply_offline(thread_id, message)
 
     def token_usage(self, thread_id: str) -> int:
-        # TODO CP2: return cumulative agent token count for one thread.
-        raise NotImplementedError
+        return self.sessions.get(thread_id, SessionState()).token_usage
 
     def prompt_token_usage(self, thread_id: str) -> int:
-        # TODO CP2: estimate how much prompt context this baseline kept processing.
-        raise NotImplementedError
+        return self.sessions.get(thread_id, SessionState()).prompt_tokens_processed
 
     def compaction_count(self, thread_id: str) -> int:
         # Baseline has no compact memory.
@@ -74,7 +72,40 @@ class BaselineAgent:
         - Never remember facts across different thread ids
         """
 
-        raise NotImplementedError
+        from memory_store import extract_profile_updates
+
+        session = self.sessions.setdefault(thread_id, SessionState())
+        prompt = "\n".join(
+            f"{item['role']}: {item['content']}" for item in session.messages
+        )
+        prompt = f"{prompt}\nuser: {message}".strip()
+        session.prompt_tokens_processed += estimate_tokens(prompt)
+        prior_user_text = " ".join(
+            item["content"] for item in session.messages if item["role"] == "user"
+        )
+        facts = extract_profile_updates(f"{prior_user_text} {message}")
+        lowered = message.casefold()
+        requested = []
+        for key, cues in (
+            ("name", ("tên",)),
+            ("location", ("ở đâu", "nơi ở", "đang ở")),
+            ("profession", ("nghề", "công việc")),
+            ("response_style", ("style", "trả lời", "kiểu trả lời")),
+            ("favorite_drink", ("đồ uống", "uống gì")),
+            ("favorite_food", ("món ăn",)),
+            ("pet", ("nuôi con gì", "thú cưng")),
+        ):
+            if any(cue in lowered for cue in cues) and facts.get(key):
+                requested.append(facts[key])
+        response = (
+            "Mình nhớ: " + "; ".join(requested) + "."
+            if requested
+            else "Mình đã ghi nhận thông tin trong cuộc trò chuyện này."
+        )
+        session.messages.append({"role": "user", "content": message})
+        session.messages.append({"role": "assistant", "content": response})
+        session.token_usage += estimate_tokens(message) + estimate_tokens(response)
+        return {"response": response, "prompt_tokens": estimate_tokens(prompt), "mode": "offline"}
 
     def _maybe_build_langchain_agent(self):
         """TUỲ CHỌN (bonus live mode) — bỏ qua được nếu chỉ làm offline.
@@ -84,4 +115,4 @@ class BaselineAgent:
         Use `build_chat_model(self.config.model)` so the baseline can run with any supported provider.
         """
 
-        raise NotImplementedError
+        return None
