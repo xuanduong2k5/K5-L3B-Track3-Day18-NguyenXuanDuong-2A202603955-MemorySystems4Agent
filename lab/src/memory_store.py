@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from vi_text import find_known_locations, normalize_text, split_sentences
@@ -77,7 +79,11 @@ class UserProfileStore:
                 facts[match.group(1)] = match.group(2).strip()
         return facts
 
-    def upsert_fact(self, user_id: str, key: str, value: str) -> None:
+    def upsert_fact(
+        self, user_id: str, key: str, value: str, confirmed_at: datetime | None = None
+    ) -> None:
+        if confirmed_at is not None and confirmed_at.utcoffset() is None:
+            raise ValueError("confirmed_at must be timezone-aware")
         facts = self.facts(user_id)
         if key == "response_style" and facts.get(key):
             value = "; ".join(
@@ -96,6 +102,77 @@ class UserProfileStore:
             if field not in PROFILE_FIELDS and fact:
                 lines.append(f"- {field}: {fact}")
         self.write_text(user_id, "\n".join(lines) + "\n")
+        if confirmed_at is not None:
+            timestamps = self._read_confirmations(user_id)
+            timestamps[key] = confirmed_at.astimezone(timezone.utc).isoformat()
+            self._write_confirmations(user_id, timestamps)
+        elif self._confirmations_path(user_id).exists():
+            timestamps = self._read_confirmations(user_id)
+            if key in timestamps:
+                del timestamps[key]
+                self._write_confirmations(user_id, timestamps)
+
+    def _confirmations_path(self, user_id: str) -> Path:
+        root = self.root_dir.resolve()
+        path = self.path_for(user_id).with_name("confirmations.json").resolve()
+        if not path.is_relative_to(root):
+            raise ValueError("Confirmation metadata resolves outside the profile directory.")
+        return path
+
+    def _read_confirmations(self, user_id: str) -> dict[str, str]:
+        path = self._confirmations_path(user_id)
+        if not path.exists():
+            return {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not all(
+            isinstance(key, str) and isinstance(value, str) for key, value in data.items()
+        ):
+            raise ValueError("Invalid profile confirmation metadata")
+        return data
+
+    def _write_confirmations(self, user_id: str, timestamps: dict[str, str]) -> None:
+        path = self._confirmations_path(user_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(timestamps, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
+
+    def decay_facts(self, user_id: str, now: datetime, max_age: timedelta) -> list[str]:
+        """Expire confirmed facts older than max_age; untracked facts remain untouched."""
+        if now.utcoffset() is None or max_age <= timedelta(0):
+            raise ValueError("now must be timezone-aware and max_age must be positive")
+        facts = self.facts(user_id)
+        timestamps = self._read_confirmations(user_id)
+        expired = []
+        for key, timestamp in timestamps.items():
+            confirmed = datetime.fromisoformat(timestamp)
+            if confirmed.utcoffset() is None:
+                raise ValueError("Confirmation timestamp must be timezone-aware")
+            if key in facts and now - confirmed > max_age:
+                expired.append(key)
+        if expired:
+            content = self.read_text(user_id)
+            for key in expired:
+                content = re.sub(rf"^- {re.escape(key)}:.*(?:\n|$)", "", content, flags=re.MULTILINE)
+                del timestamps[key]
+            self.write_text(user_id, content)
+            self._write_confirmations(user_id, timestamps)
+        return expired
+
+
+def extract_profile_candidates(message: str) -> dict[str, tuple[str, float]]:
+    """Assign conservative heuristic confidence to extracted facts by sentence."""
+    candidates: dict[str, tuple[str, float]] = {}
+    for sentence in split_sentences(message):
+        uncertain = re.search(
+            r"\b(?:có thể|có lẽ|hình như|dường như|chưa chắc|không chắc|"
+            r"có khả năng|giả sử)\b",
+            sentence,
+            flags=re.IGNORECASE,
+        )
+        confidence = 0.4 if uncertain else 0.95
+        for key, value in extract_profile_updates(sentence).items():
+            if key not in candidates or confidence >= candidates[key][1]:
+                candidates[key] = (value, confidence)
+    return candidates
 
 
 def extract_profile_updates(message: str) -> dict[str, str]:

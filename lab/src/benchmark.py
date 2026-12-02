@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import argparse
 import json
 import tempfile
+import time
 from dataclasses import dataclass
 from dataclasses import replace
 from pathlib import Path
@@ -199,5 +201,42 @@ def main() -> None:
         print()
 
 
+def live_demo() -> None:
+    """Compare offline and live responses using synthetic facts and isolated state."""
+    config = load_config(Path(__file__).resolve().parents[2])
+    if not config.live_mode:
+        raise RuntimeError("Live mode is disabled; configure a local provider before using --live-demo.")
+    training = "Mình tên là Lan Anh. Mình đang sống ở Nha Trang."
+    question = "Mình tên gì và đang sống ở đâu?"
+    expected = ["Lan Anh", "Nha Trang"]
+    print(f"Provider: {config.model.provider}; model: {config.model.model_name}")
+    print("Synthetic input only; scores use substring matching and tokens are estimates.")
+    print(f"Training: {training}")
+    print(f"Question: {question}")
+    for mode in ("offline", "live"):
+        with tempfile.TemporaryDirectory(prefix=f"memory-lab-{mode}-") as temp_dir:
+            demo_config = replace(config, state_dir=Path(temp_dir))
+            offline = mode == "offline"
+            started = time.perf_counter()
+            writer = AdvancedAgent(demo_config, force_offline=offline)
+            writer.reply("demo", "training", training)
+            reader = AdvancedAgent(demo_config, force_offline=offline)
+            result = reader.reply("demo", "recall", question)
+            elapsed = time.perf_counter() - started
+            if result.get("mode") != mode:
+                raise RuntimeError(f"Expected {mode} mode, got {result.get('mode')!r}")
+            score = recall_points(result["response"], expected)
+            tokens = writer.token_usage("training") + reader.token_usage("recall")
+            prompt = writer.prompt_token_usage("training") + reader.prompt_token_usage("recall")
+            print(f"\n{mode.upper()}: {result['response']}")
+            print(f"Recall: {score:.1f}; agent tokens: {tokens}; prompt tokens: {prompt}; elapsed: {elapsed:.2f}s")
+
+
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description="Run offline benchmarks or the optional live demo.")
+    parser.add_argument("--live-demo", action="store_true", help="Compare offline and configured live model.")
+    args = parser.parse_args()
+    if args.live_demo:
+        live_demo()
+    else:
+        main()

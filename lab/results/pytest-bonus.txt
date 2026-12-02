@@ -1,0 +1,32 @@
+C:\Users\ADMIN\AppData\Local\Packages\PythonSoftwareFoundation.Python.3.11_qbz5n2kfra8p0\LocalCache\local-packages\Python311\site-packages\pytest_asyncio\plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+============================= test session starts =============================
+platform win32 -- Python 3.11.9, pytest-9.2.0, pluggy-1.7.0 -- C:\Users\ADMIN\AppData\Local\Microsoft\WindowsApps\PythonSoftwareFoundation.Python.3.11_qbz5n2kfra8p0\python.exe
+cachedir: .pytest_cache
+rootdir: C:\Users\ADMIN\OneDrive\Documents\BTVN AI Thực Chiến\K5-L3B-Track3-Day18-NguyenXuanDuong-2A202603955-MemorySystems4Agent-1
+configfile: lab\config\pytest.ini
+plugins: anyio-4.13.0, langsmith-0.14.17, asyncio-1.5.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collecting ... collected 8 items
+
+lab/tests/student/test_bonus.py::test_confidence_threshold_controls_profile_updates PASSED [ 12%]
+lab/tests/student/test_bonus.py::test_confidence_validation PASSED       [ 25%]
+lab/tests/student/test_bonus.py::test_decay_requires_opt_in_and_respects_reconfirmation_and_restart PASSED [ 37%]
+lab/tests/student/test_bonus.py::test_decay_metadata_is_user_isolated_and_validated PASSED [ 50%]
+lab/tests/student/test_bonus.py::test_update_without_decay_clears_old_expiration_metadata PASSED [ 62%]
+lab/tests/student/test_bonus.py::test_live_mode_uses_provider_and_profile_without_network PASSED [ 75%]
+lab/tests/student/test_bonus.py::test_live_model_errors_are_not_silently_replaced PASSED [ 87%]
+lab/tests/student/test_bonus.py::test_live_demo_compares_modes_using_isolated_profiles PASSED [100%]
+
+============================== warnings summary ===============================
+..\..\..\..\AppData\Local\Packages\PythonSoftwareFoundation.Python.3.11_qbz5n2kfra8p0\LocalCache\local-packages\Python311\site-packages\anyio\pytest_plugin.py:14
+  C:\Users\ADMIN\AppData\Local\Packages\PythonSoftwareFoundation.Python.3.11_qbz5n2kfra8p0\LocalCache\local-packages\Python311\site-packages\anyio\pytest_plugin.py:14: PytestRemovedIn10Warning: _pytest.python.CallSpec2 has been renamed to CallSpec.
+  The CallSpec2 alias will be removed in pytest 10.
+  Update imports to use CallSpec instead.
+  See https://docs.pytest.org/en/stable/deprecations.html#callspec2-renamed
+    from _pytest.python import CallSpec2
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 8 passed, 1 warning in 0.62s =========================

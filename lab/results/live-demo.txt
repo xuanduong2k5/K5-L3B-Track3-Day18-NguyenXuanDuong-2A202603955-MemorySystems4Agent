@@ -1,0 +1,10 @@
+Provider: ollama; model: qwen2.5:1.5b
+Synthetic input only; scores use substring matching and tokens are estimates.
+Training: Mình tên là Lan Anh. Mình đang sống ở Nha Trang.
+Question: Mình tên gì và đang sống ở đâu?
+
+OFFLINE: Mình nhớ: Lan Anh; Nha Trang.
+Recall: 1.0; agent tokens: 36; prompt tokens: 72; elapsed: 0.02s
+
+LIVE: Tên bạn là Lan Anh và bạn đang sống ở Nha Trang.
+Recall: 1.0; agent tokens: 46; prompt tokens: 109; elapsed: 45.40s
